@@ -10,11 +10,11 @@
 
     (platform :all)
     (data :all)
-    (data.string :only (String))
+    (data.string :types)
     (data.pointer :all)
 
     loaders
-    (loaders.qoi :only (Pixel)))
+    (loaders.qoi :values (Pixel)))
 
    (export
      Renderer

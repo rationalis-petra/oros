@@ -12,9 +12,8 @@
 
     (data :all)
     (data.pointer :all)
-    (data.result :all)
-    (data.list   :only (List))
-    (data.string :only (String))
+    (data.result  :all)
+    (data.(list string) :types)
 
     (abs.numeric  :all)
     (abs.equality :all)
@@ -26,7 +25,8 @@
     QoiError
     LoaderError
     Pixel
-    load-image))
+    load-image
+    free-image))
 
 
 (def ImageFormat Named ImageFormat Enum

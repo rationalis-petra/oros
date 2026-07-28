@@ -9,7 +9,7 @@
 
     (platform :all)
     (data :all)
-    (data.string :only (String))
+    (data.string :types)
     (data.pointer :all)
 
     (math :all))
