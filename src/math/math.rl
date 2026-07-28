@@ -1,11 +1,7 @@
 (module math
   (import
     ;; Base modules
-    (core :all)
-    (extra :all)
-    (num :all)
-    (abs.numeric :all)
-    (abs.show :all)
+    (prelude :all)
 
     (data :all))
 

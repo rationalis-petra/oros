@@ -2,11 +2,8 @@
 (module render
   (import
     ;; Base modules
-    (core :all)
-    (extra :all)
-    (num :all)
-    (abs.numeric :all)
-    (abs.show :all)
+    (prelude :all)
+    num.u64
 
     (platform :all)
     (data :all)
@@ -14,12 +11,12 @@
     (data.pointer :all)
 
     loaders
-    (loaders.qoi :values (Pixel)))
+    (loaders.qoi :instances :values (Pixel)))
 
    (export
      Renderer
      create-renderer
-     destroy-renderer
+     delete-renderer
      draw-text))
 
 ;; -----------------------------------------------------------------------------
@@ -70,7 +67,7 @@
     (let [cell struct CharCell
             ;; layout in row-major order.
             [.x narrow U32 (u64.mod i 20)]
-            [.y narrow U32 (u64./ i 20)]
+            [.y narrow U32 (/ i 20)]
             ;[.index 30]
             [.index narrow U32 (u64.mod i 27)]
             [.pad 0]]
@@ -112,14 +109,14 @@
   [let! chunk filesystem.read-chunk file :none]
   [let! module hedron.create-shader-module chunk]
 
-  (list.free-list chunk)
+  (list.de-init chunk)
   (filesystem.close-file file)
   module)
 
 (def create-uniform-buffers proc [(number-elements U64)] seq
   [let! uniform-buffers (list.mk-list number-elements number-elements)]
   (loop [for i from 0 below number-elements]
-    (list.eset i (hedron.create-buffer :uniform (u64.* 400 (size-of CharCell))) uniform-buffers))
+    (list.eset i (hedron.create-buffer :uniform (* 400 (size-of CharCell))) uniform-buffers))
   uniform-buffers)
 
 (ann create-font-atlas Proc [hedron.CommandPool] FontAtlas)
@@ -130,7 +127,7 @@
   
   [let! staging-buffer hedron.create-buffer :transfer-source (* (size-of Pixel) qoi-image.pixels.len)]
   (hedron.set-buffer-data staging-buffer qoi-image.pixels.data)
-  (loaders.qoi.free-image qoi-image)
+  (delete qoi-image)
 
   [let! hd-image (hedron.create-image qoi-image.width qoi-image.height :r8-g8-b8-a8-srgb)]
   
@@ -238,7 +235,7 @@
               (struct
                 [.buffer (list.elt i instances)]
                 [.offset 0]
-                [.range (u32.* 400 (narrow U32 (size-of CharCell)))]))]))]
+                [.range (* 400 (narrow U32 (size-of CharCell)))]))]))]
 
       (hedron.update-descriptor-sets writers copiers))))
 
@@ -276,9 +273,9 @@
       surface]
 
   (list.each hedron.destroy-shader-module shaders)
-  (list.free-list vertex-binding-descriptions)
-  (list.free-list vertex-attribute-descriptions)
-  (list.free-list shaders)
+  (list.de-init vertex-binding-descriptions)
+  (list.de-init vertex-attribute-descriptions)
+  (list.de-init shaders)
   pipeline)
 
 (ann record-command Proc [hedron.CommandBuffer DrawData hedron.DescriptorSet hedron.Surface U32] Unit)
@@ -399,10 +396,10 @@
                          [.pipeline pipeline]]
       
       (hedron.set-buffer-data vertex-buffer vertices.data)
-      (list.free-list vertices)
+      (list.de-init vertices)
       
       (hedron.set-buffer-data index-buffer indices.data)
-      (list.free-list indices)
+      (list.de-init indices)
 
       (struct Renderer 
         [.surface surface]
@@ -425,34 +422,37 @@
 
   renderer)
 
-(ann destroy-renderer Proc [Renderer] Unit)
-(def destroy-renderer proc [state] seq
-  (hedron.wait-for-device)
-
-  (list.free-list state.instances)
-  
-  (list.each destroy-sync-acquire state.acquire-objects)
-  (list.free-list state.acquire-objects)
-  
-  (list.each destroy-sync-submit state.submit-objects)
-  (list.free-list state.submit-objects)
-  
-  (list.each hedron.destroy-descriptor-set-layout state.dset-layouts)
-  (list.free-list state.dset-layouts)
-  
-  (list.free-list state.descriptor-sets)
-  
-  (hedron.destroy-descriptor-pool state.descriptor-pool)
-  
-  (list.each hedron.destroy-buffer state.instance-buffers)
-  (list.free-list state.instance-buffers)
-  (destroy-font-atlas state.font-atlas)
-
-  (hedron.destroy-buffer state.vertex-buffer)
-  (hedron.destroy-buffer state.index-buffer)
-  (hedron.destroy-command-pool state.command-pool)
-  (hedron.destroy-pipeline state.pipeline)
-  (hedron.destroy-window-surface state.surface))
+(def delete-renderer instance (Delete Renderer)
+  [.delete proc [state] seq
+    (hedron.wait-for-device)
+    
+    (list.de-init state.instances)
+    
+    ;; TODO: replace with destroy for lists
+    (list.each destroy-sync-acquire state.acquire-objects)
+    (list.de-init state.acquire-objects)
+    
+    ;; TODO: replace with destroy for lists
+    (list.each destroy-sync-submit state.submit-objects)
+    (list.de-init state.submit-objects)
+    
+    ;; TODO: replace with destroy for lists
+    (list.each hedron.destroy-descriptor-set-layout state.dset-layouts)
+    (list.de-init state.dset-layouts)
+    
+    (list.de-init state.descriptor-sets)
+    
+    (hedron.destroy-descriptor-pool state.descriptor-pool)
+    
+    (list.each hedron.destroy-buffer state.instance-buffers)
+    (list.de-init state.instance-buffers)
+    (destroy-font-atlas state.font-atlas)
+    
+    (hedron.destroy-buffer state.vertex-buffer)
+    (hedron.destroy-buffer state.index-buffer)
+    (hedron.destroy-command-pool state.command-pool)
+    (hedron.destroy-pipeline state.pipeline)
+    (hedron.destroy-window-surface state.surface)])
 
 ;; (ann ascii-table List U32)
 ;; (def ascii-table
@@ -464,83 +464,83 @@
 (def char-translate proc [char] ;; (list.elt (widen char U64) ascii-table))
   cond 
 
-    [(u8.= 33 char)  76] ;; !
-    [(u8.= 40 char)  74] ;; (
-    [(u8.= 41 char)  80] ;; )
-    [(u8.= 44 char)  72] ;; ,
-    [(u8.= 45 char)  87] ;; -
-    [(u8.= 46 char)  70] ;; .
+    [(= 33 char)  76] ;; !
+    [(= 40 char)  74] ;; (
+    [(= 41 char)  80] ;; )
+    [(= 44 char)  72] ;; ,
+    [(= 45 char)  87] ;; -
+    [(= 46 char)  70] ;; .
 
     ;; numbers 0-0
-    [(u8.= 48 char)  60]
-    [(u8.= 49 char)  61]
-    [(u8.= 50 char)  62]
-    [(u8.= 51 char)  63]
-    [(u8.= 52 char)  64]
-    [(u8.= 53 char)  65]
-    [(u8.= 54 char)  66]
-    [(u8.= 55 char)  67]
-    [(u8.= 56 char)  68]
-    [(u8.= 57 char)  69]
+    [(= 48 char)  60]
+    [(= 49 char)  61]
+    [(= 50 char)  62]
+    [(= 51 char)  63]
+    [(= 52 char)  64]
+    [(= 53 char)  65]
+    [(= 54 char)  66]
+    [(= 55 char)  67]
+    [(= 56 char)  68]
+    [(= 57 char)  69]
 
-    [(u8.= 59 char)  73] ;; semicolon
-    [(u8.= 63 char)  75] ;; ?
+    [(= 59 char)  73] ;; semicolon
+    [(= 63 char)  75] ;; ?
 
     ;; Capitals
-    [(u8.= 65 char) 30]
-    [(u8.= 66 char) 31]
-    [(u8.= 67 char) 32]
-    [(u8.= 68 char) 33]
-    [(u8.= 69 char) 34]
-    [(u8.= 70 char) 35]
-    [(u8.= 71 char) 36]
-    [(u8.= 72 char) 37]
-    [(u8.= 73 char) 38]
-    [(u8.= 74 char) 39]
-    [(u8.= 75 char) 40]
-    [(u8.= 76 char) 41]
-    [(u8.= 77 char) 42]
-    [(u8.= 78 char) 43]
-    [(u8.= 79 char) 44]
-    [(u8.= 80 char) 45]
-    [(u8.= 81 char) 46]
-    [(u8.= 82 char) 47]
-    [(u8.= 83 char) 48]
-    [(u8.= 84 char) 49]
-    [(u8.= 85 char) 50]
-    [(u8.= 86 char) 51]
-    [(u8.= 87 char) 52]
-    [(u8.= 88 char) 53]
-    [(u8.= 89 char) 54]
-    [(u8.= 90 char) 55]
+    [(= 65 char) 30]
+    [(= 66 char) 31]
+    [(= 67 char) 32]
+    [(= 68 char) 33]
+    [(= 69 char) 34]
+    [(= 70 char) 35]
+    [(= 71 char) 36]
+    [(= 72 char) 37]
+    [(= 73 char) 38]
+    [(= 74 char) 39]
+    [(= 75 char) 40]
+    [(= 76 char) 41]
+    [(= 77 char) 42]
+    [(= 78 char) 43]
+    [(= 79 char) 44]
+    [(= 80 char) 45]
+    [(= 81 char) 46]
+    [(= 82 char) 47]
+    [(= 83 char) 48]
+    [(= 84 char) 49]
+    [(= 85 char) 50]
+    [(= 86 char) 51]
+    [(= 87 char) 52]
+    [(= 88 char) 53]
+    [(= 89 char) 54]
+    [(= 90 char) 55]
 
     ;; lowercase
-    [(u8.=  97 char)  0]
-    [(u8.=  98 char)  1]
-    [(u8.=  99 char)  2]
-    [(u8.= 100 char)  3]
-    [(u8.= 101 char)  4]
-    [(u8.= 102 char)  5]
-    [(u8.= 103 char)  6]
-    [(u8.= 104 char)  7]
-    [(u8.= 105 char)  8]
-    [(u8.= 106 char)  9]
-    [(u8.= 107 char) 10]
-    [(u8.= 108 char) 11]
-    [(u8.= 109 char) 12]
-    [(u8.= 110 char) 13]
-    [(u8.= 111 char) 14]
-    [(u8.= 112 char) 15]
-    [(u8.= 113 char) 16]
-    [(u8.= 114 char) 17]
-    [(u8.= 115 char) 18]
-    [(u8.= 116 char) 19]
-    [(u8.= 117 char) 20]
-    [(u8.= 118 char) 21]
-    [(u8.= 119 char) 22]
-    [(u8.= 120 char) 23]
-    [(u8.= 121 char) 24]
-    [(u8.= 122 char) 25]
+    [(=  97 char)  0]
+    [(=  98 char)  1]
+    [(=  99 char)  2]
+    [(= 100 char)  3]
+    [(= 101 char)  4]
+    [(= 102 char)  5]
+    [(= 103 char)  6]
+    [(= 104 char)  7]
+    [(= 105 char)  8]
+    [(= 106 char)  9]
+    [(= 107 char) 10]
+    [(= 108 char) 11]
+    [(= 109 char) 12]
+    [(= 110 char) 13]
+    [(= 111 char) 14]
+    [(= 112 char) 15]
+    [(= 113 char) 16]
+    [(= 114 char) 17]
+    [(= 115 char) 18]
+    [(= 116 char) 19]
+    [(= 117 char) 20]
+    [(= 118 char) 21]
+    [(= 119 char) 22]
+    [(= 120 char) 23]
+    [(= 121 char) 24]
+    [(= 122 char) 25]
     [:true 27])
 
 (ann set-char-instances Proc [(List (List U8)) (List CharCell)] Unit)
@@ -567,11 +567,11 @@
     (seq 
       [let! cell (list.elt i instances)]
       (terminal.write-string "cell: ")
-      (terminal.write-string (to-string cell.x))
+      (terminal.write-string (show cell.x))
       (terminal.write-string ",")
-      (terminal.write-string (to-string cell.y))
+      (terminal.write-string (show cell.y))
       (terminal.write-string " - ")
-      (terminal.write-string (to-string cell.index))
+      (terminal.write-string (show cell.index))
       (terminal.write-string "\n"))))
 
 (ann draw-text Proc [(List (List U8)) U64 (Maybe (Pair U32 U32)) Renderer] Unit)

@@ -1,32 +1,28 @@
 (module qoi
 
   (import
-    (core :all)
-    (extra :all)
+    (prelude :all)
+
     (meta.gen :all)
-    (platform :all)  ;; TODO: when support non-all imports, update to platform.memory
+    (platform.(memory filesystem terminal))
+
     (num :all)
-    (num.bool :all)
-    dev
-    debug
-
     (data :all)
-    (data.pointer :all)
-    (data.result  :all)
-    (data.(list string) :types)
-
-    (abs.numeric  :all)
-    (abs.equality :all)
-    (abs.show :all))
+    (data.(:all) :instances :types)
+    (data.pointer :values (get set new))
+    (data.result  :all))
 
   (export
     ImageFormat
     Image
+    delete-image
+
     QoiError
     LoaderError
     Pixel
+    delete-pixel
     load-image
-    free-image))
+    ))
 
 
 (def ImageFormat Named ImageFormat Enum
@@ -38,11 +34,18 @@
   [.b U8]
   [.a U8])
 
+(def delete-pixel instance (Delete Pixel)
+  [.delete proc [x] :unit])
+
 (def Image Named Image Struct
   [.pixels (List Pixel)]
   [.width  U32]
   [.height U32]
   [.format ImageFormat])
+
+(def delete-image instance (Delete Image)
+  [.delete proc [image] 
+    (list.de-init image.pixels)])
 
 (def QoiError Named QoiError Enum
   :invalid-header)
@@ -87,7 +90,7 @@
     ;; TODO: report 'nicely'
     (when (!= header-bytes.len 14) (panic "Unable to load qoi header!"))
     [let! qoi-header (load {QoiHeader} header-bytes.data)]
-    (list.free-list header-bytes)
+    (list.de-init header-bytes)
     (when (not (= qoi-header.magic (array [#q #o #i #f])))
       (panic "QOI header lacks magic bytes 'qoif'"))
 
@@ -148,7 +151,6 @@
             (set prev-pixel new-pixel)
             (set src-pos (+ loc 1))]
           ;; rgb diff
-          ;;[(seq (debug.debug-break) (= (u8.shr 6 tag) #b_01)) seq
           [(= (u8.shr 6 tag) #b_01) seq
             [let! old-pixel (get prev-pixel)]
             [let! new-pixel struct
@@ -161,7 +163,7 @@
             (set src-pos (+ loc 1))]
           ;; luma diff
           [(= (u8.shr 6 tag) #b_10) seq
-            [let! b2 list.elt (u64.+ 1 loc) raw-pixel-data]
+            [let! b2 list.elt (+ 1 loc) raw-pixel-data]
             [let! old-pixel (get prev-pixel)]
 
             [let! vg (- (u8.and tag #b_111111) 32)]
@@ -174,7 +176,6 @@
             (list.eset i new-pixel pixels)
             (set prev-pixel new-pixel)
             (set src-pos (+ loc 2))
-            ;(debug.debug-break)
             ]
           ;; encoded as a run
           [:true seq
@@ -188,12 +189,11 @@
         [let! index-pos (u8.mod (u8.+ (u8.* 3 pxl.r) (u8.+ (u8.* 5 pxl.g) (u8.+ (u8.* 7 pxl.b) (u8.* 11 pxl.a)))) 64)]
         (list.eset (u64.mod (widen U64 index-pos) 64) pxl running)))
 
-    (terminal.write-string "\n")
     (delete runleft)
     (delete src-pos)
     (delete prev-pixel)
-    (list.free-list running)
-    (list.free-list raw-pixel-data)
+    (list.de-init running)
+    (list.de-init raw-pixel-data)
     (filesystem.close-file file)
 
     (:ok (struct Image
@@ -203,7 +203,4 @@
       [.format :rgba]))]
   [[:error code] (:error (:file-error code))])
   
-
-(ann free-image Proc [Image] Unit)
-(def free-image proc [image] (list.free-list image.pixels))
 

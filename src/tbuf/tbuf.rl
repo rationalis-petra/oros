@@ -1,11 +1,8 @@
 (module tbuf
   (import
     ;; Base modules
-    (core :all)
-    (extra :all)
+    (prelude :all)
     (num :all)
-    (abs.numeric :all)
-    (abs.show :all)
 
     (platform :all)
     (data :all)
@@ -67,7 +64,7 @@
   ;; Step 1: check gap size
   [let! buffer (get (out-of TextBuffer bptr))]
   [let! gap-size (- buffer.gap-end buffer.gap-begin)]
-  (if (u64.> gap-size 4)
+  (if (> gap-size 4)
     :unit
     :unit))
 

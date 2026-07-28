@@ -6,16 +6,13 @@
 
 (module oros
   (import
-    ;; Base modules
-    (core :all)
-    (extra :all)
-    (num :all)
-    (abs.numeric :all)
-    (abs.show :all)
-
+    (prelude :all)
     (platform :all)
+    (num.u64)
     (data :all)
-    (data.pointer :all)
+    (data.(list pointer) :instances :types)
+
+    (data.pointer :values (get set new local))
 
     (render :all))
 
@@ -50,11 +47,6 @@
   ;; converting free-list from  All [A] Proc [(List A)] Unit to Proc [List U8] Unit
   ;; (list.each list.free-list (get app.text))
   ;; TODO: uncomment out the above to get memory leak :(
-  [let! text (get app.text)]
-
-  (loop [for i from 0 below text.len]
-    (list.free-list (list.elt i text)))
-  (list.free-list (get app.text))
   (delete app.text)
   (delete app.x)
   (delete app.y))
@@ -183,7 +175,7 @@
                 [let! y (get app.y)]
                 [let! inner-list (list.elt y (get app.text))]
                 (list.eset x (key-to-ascii processed) inner-list)
-                (if (u64.= x 19)
+                (if (= x 19)
                   (seq (set app.x 0) (set app.y (+ 1 y)))
                   (set app.x (+ 1 x)))]))]
         [:none :unit]]
@@ -201,7 +193,7 @@
   [let! keystate (local :none)]
   (bind [memory.temp-allocator (allocators.adapt-arena arena)] seq
     
-    (loop [while (bool.not (window.should-close win))]
+    (loop [while (not (window.should-close win))]
           [for fence-frame = 0 then (u64.mod (u64.+ fence-frame 1) 2)]
     
       (seq 
@@ -213,7 +205,7 @@
         ;; Process input 
         [let! events window.poll-events win]
         (process-events events keystate app)
-        (list.free-list events)
+        (list.de-init events)
     
         ;; Render
         (draw-text (get app.text) fence-frame (use resize) renderer))))
@@ -224,6 +216,7 @@
 
   (destroy-app app)
   (allocators.destroy-arena arena)
-  (destroy-renderer renderer)
-  (window.destroy-window win))
+  (delete renderer)
+  (window.destroy-window win)
+  )
 
