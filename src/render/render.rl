@@ -42,13 +42,19 @@
   [.pos    Vec2]
   [.texture-coord Vec2])
 
+(def GridParameters Struct
+  [.pos Vec2]
+  [.size Vec2]
+
+  [.ncols U32]
+  [.nrows U32])
+
 (def DrawData Struct
   [.num-indices U32]
   [.index-buffer hedron.Buffer]
   [.instance-buffers (List hedron.Buffer)]
   [.vertex-buffer hedron.Buffer]
   [.pipeline hedron.Pipeline])
-
 
 (def SyncAcquire Struct
   [.command-buffer hedron.CommandBuffer]
@@ -113,11 +119,15 @@
   (filesystem.close-file file)
   module)
 
-(def create-uniform-buffers proc [(number-elements U64)] seq
-  [let! uniform-buffers (list.mk-list number-elements number-elements)]
+;; {@section Create Instance Buffers}
+;; Creates buffers that contain data shared across shader instances.
+;;
+;; Currently, this only includes the buffer data for each charater.
+(def create-instance-buffers proc [(number-elements U64)] seq
+  [let! instance-buffers (list.mk-list number-elements number-elements)]
   (loop [for i from 0 below number-elements]
-    (list.eset i (hedron.create-buffer :uniform (* 400 (size-of CharCell))) uniform-buffers))
-  uniform-buffers)
+    (list.eset i (hedron.create-buffer :storage (* 400 (size-of CharCell))) instance-buffers))
+  instance-buffers)
 
 (ann create-font-atlas Proc [hedron.CommandPool] FontAtlas)
 (def create-font-atlas proc [command-pool] seq
@@ -184,7 +194,7 @@
             [.type :combined-image-sampler]
             [.shader-stage :fragment-shader])
           (struct hedron.DescriptorBinding
-            [.type :uniform-buffer]
+            [.type :storage-buffer]
             [.shader-stage :vertex-shader]))]
   [let! descriptor-set-layout (hedron.create-descriptor-set-layout descriptor-bindings)]
   (memory.free descriptor-bindings.data)
@@ -193,16 +203,18 @@
 (def create-descriptor-pool proc [(number-elements U64)] seq
   [let! elts (narrow U32 number-elements)]
   [let! pool-sizes list.list
-          (struct hedron.DescriptorPoolSize
-            [.type :combined-image-sampler]
-            [.descriptor-count elts])
-         (struct hedron.DescriptorPoolSize
-            [.type :uniform-buffer]
-            [.descriptor-count elts])]
+    ;; The font atlas texture.
+    (struct hedron.DescriptorPoolSize
+       [.type :combined-image-sampler]
+       [.descriptor-count elts])
+     ;; The set of characters to display on-screen.
+    (struct hedron.DescriptorPoolSize
+       [.type :storage-buffer]
+       [.descriptor-count elts])]
   [let! pool
-          (hedron.create-descriptor-pool
-            pool-sizes
-            elts)]
+    (hedron.create-descriptor-pool
+      pool-sizes
+      elts)]
   (memory.free pool-sizes.data)
   pool)
 
@@ -228,7 +240,7 @@
                [.image-view atlas.image-view]
                [.image-layout :shader-read-optimal]))])
         (struct hedron.DescriptorWrite
-          [.descriptor-type :uniform-buffer]
+          [.descriptor-type :storage-buffer]
           [.descriptor-set (list.elt i descriptor-sets)]
           [.info :buffer-info
             (list.list
@@ -247,32 +259,40 @@
         shaders list.list (load-shader "build/shaders/text/vert.spv") (load-shader "build/shaders/text/frag.spv")]
 
   [let! vertex-binding-descriptions list.list
-          (struct hedron.BindingDescription
-            [.binding 0]
-            [.stride narrow U32 (size-of Vertex)]
-            [.input-rate :vertex])]
+    (struct hedron.BindingDescription
+      [.binding 0]
+      [.stride narrow U32 (size-of Vertex)]
+      [.input-rate :vertex])]
 
   [let! vertex-attribute-descriptions list.list
-          (struct hedron.AttributeDescription
-            [.binding 0]
-            [.location 0]
-            [.format :float-2]
-            [.offset narrow U32 (offset-of pos Vertex)])
-          (struct hedron.AttributeDescription
-            [.binding 0]
-            [.location 1]
-            [.format :float-2]
-            [.offset narrow U32 (offset-of texture-coord Vertex)])]
+    (struct hedron.AttributeDescription
+      [.binding 0]
+      [.location 0]
+      [.format :float-2]
+      [.offset narrow U32 (offset-of pos Vertex)])
+    (struct hedron.AttributeDescription
+      [.binding 0]
+      [.location 1]
+      [.format :float-2]
+      [.offset narrow U32 (offset-of texture-coord Vertex)])]
 
-  [let! pipeline
-    hedron.create-pipeline
-      layouts
-      vertex-binding-descriptions
-      vertex-attribute-descriptions
-      shaders
-      surface]
+  [let! push-constant-ranges list.list
+     (struct hedron.PushConstantRange
+       [.stage :vertex-shader]
+       [.offset 0]
+       [.size narrow U32 (size-of GridParameters)])]
+
+  [let! pipeline-data struct hedron.PipelineInfo
+      [.descriptor-set-layouts layouts]
+      [.binding-descriptions vertex-binding-descriptions]
+      [.attribute-descriptions vertex-attribute-descriptions]
+      [.push-constant-ranges push-constant-ranges]
+      [.shaders shaders]
+      [.surface surface]]
+  [let! pipeline hedron.create-pipeline pipeline-data]
 
   (list.each hedron.destroy-shader-module shaders)
+  (list.de-init push-constant-ranges)
   (list.de-init vertex-binding-descriptions)
   (list.de-init vertex-attribute-descriptions)
   (list.de-init shaders)
@@ -280,6 +300,11 @@
 
 (ann record-command Proc [hedron.CommandBuffer DrawData hedron.DescriptorSet hedron.Surface U32] Unit)
 (def record-command proc [command-buffer dd descriptor-set surface next-image] seq
+  [let! constants local (struct GridParameters
+                          [.pos (struct [.x 0.0] [.y 0.0])]
+                          [.size (struct [.x 1.0] [.y 1.0])]
+                          [.ncols 20]
+                          [.nrows 20])]
   (hedron.command-begin command-buffer :none)
   (hedron.command-begin-renderpass command-buffer surface next-image)
   (hedron.command-bind-pipeline command-buffer dd.pipeline)
@@ -287,7 +312,8 @@
   (hedron.command-bind-vertex-buffer command-buffer dd.vertex-buffer)
   (hedron.command-bind-index-buffer command-buffer dd.index-buffer :u16)
   (hedron.command-bind-descriptor-set command-buffer dd.pipeline descriptor-set)
-
+  (hedron.command-push-constants command-buffer dd.pipeline
+          :vertex-shader 0 (narrow U32 (size-of GridParameters)) (unname constants))
   (hedron.command-draw-indexed command-buffer dd.num-indices 400 0 0 0)
   (hedron.command-end-renderpass command-buffer)
   (hedron.command-end command-buffer))
@@ -377,7 +403,7 @@
       [let! indices is (list.List U16) (list.list 0 1 2 2 3 0)]
        
       [let! vertex-buffer hedron.create-buffer :vertex (* (size-of Vertex) vertices.len)]
-      [let! instance-buffers create-uniform-buffers num-images]
+      [let! instance-buffers create-instance-buffers num-images]
       [let! index-buffer hedron.create-buffer :index (* (size-of U16) indices.len)]
 
       [let! instances (init-char-instances)]
