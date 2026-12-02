@@ -1,5 +1,0 @@
-(library 
-  (name tbuf)
-  (file "tbuf")
-  (submodules)
-  (dependencies math))

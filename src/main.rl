@@ -1,10 +1,10 @@
 ;; ---------------------------------------------------
 ;; 
-;;          Oros.
+;;          Obelisk.
 ;; 
 ;; ---------------------------------------------------
 
-(module oros
+(module obelisk
   (import
     (prelude :all)
     (platform :all)
@@ -12,8 +12,9 @@
     (data :all)
     (data.(list pointer) :instances :types)
 
-    (data.pointer :values (get set new local))
+    (data.pointer :values (get ^ set new local))
 
+    (text-buffer :all)
     (render :all))
 
    (export main))
@@ -21,35 +22,20 @@
 (ann resize (Dynamic (Maybe (Pair U32 U32))))
 (def resize dynamic :none)
 
+;; {@doc}
+;; App state:
+;; The cursor position as an (x, y) point
+;; The text buffer, as a list of lines (strings)
+;; 
 (def AppState Struct
-  [.x (Ptr U64)]
-  [.y (Ptr U64)]
-  [.text Ptr (List (List U8))])
+  [.buf TextBuffer])
 
 (ann create-app Proc [] AppState)
-(def create-app proc [] seq
-  [let! text new (list.mk-list {(List U8)} 20 20)]
-  (loop [for i from 0 below 20]
-    (seq
-      [let! inner-list (list.mk-list {U8} 20 20)]
-      (loop [for j from 0 below 20]
-        (list.eset j 0 inner-list))
-      (list.eset i inner-list (get text))))
-  (struct
-    [.x (new 0)]
-    [.y (new 0)]
-    [.text text]))
-
-
+(def create-app proc [] struct AppState
+  [.buf make-textbuffer (use memory.current-allocator)])
 (ann destroy-app Proc [AppState] Unit)
 (def destroy-app proc [(app AppState)] seq
-  ;; TODO: add ability to create local closure around A, 
-  ;; converting free-list from  All [A] Proc [(List A)] Unit to Proc [List U8] Unit
-  ;; (list.each list.free-list (get app.text))
-  ;; TODO: uncomment out the above to get memory leak :(
-  (delete app.text)
-  (delete app.x)
-  (delete app.y))
+  (delete app.buf))
 
 (ann key-to-ascii Proc [window.Key] U8)
 (def key-to-ascii proc [key] match key
@@ -145,78 +131,91 @@
     [_ 0])
 
 
-(ann process-events Proc [(list.List window.Message) (Ptr (Maybe window.KeyState)) AppState] Unit)
+(ann process-events Proc [(Slice window.WindowMessage) (Ptr (Maybe window.KeyState)) AppState] Unit)
 (def process-events proc [messages keystate (app AppState)] loop
   [for i from 0 below messages.len]
-    (match (list.elt i messages)
+    (match (slice.elt i messages)
       [[:resize x y]
         (modify resize (:some (struct (Pair U32 U32) [._1 x] [._2 y])))]
 
       [[:modifier-key-event pressed latched locked group] seq
-        (match (get keystate)
+        (match ^keystate
           [[:some ks] (window.update-keystate-modifier pressed latched locked group ks)]
           [:none :unit])]
-      [[:key-event key u pressed] match (get keystate)
+      [[:key-event key u pressed] match ^keystate
         [[:some ks] seq
           (window.update-keystate key u pressed ks)
           [let! processed (window.get-key key ks)]
           (when pressed
             (match processed
               [:shift :unit]
-              [:enter seq
-                (set app.y (+ (get app.y) 1))
-                (set app.x 0)]
-              [:backspace seq
-                (set app.x (- (get app.x) 1))
-                [let! inner-list (list.elt (get app.y) (get app.text))]
-                (list.eset (get app.x) (key-to-ascii :space) inner-list)]
-              [_ seq
-                [let! x (get app.x)]
-                [let! y (get app.y)]
-                [let! inner-list (list.elt y (get app.text))]
-                (list.eset x (key-to-ascii processed) inner-list)
-                (if (= x 19)
-                  (seq (set app.x 0) (set app.y (+ 1 y)))
-                  (set app.x (+ 1 x)))]))]
+              [:enter (insert-char #newline app.buf)]
+              [:backspace (delete-char app.buf)]
+              [_ (insert-char (widen U32 (key-to-ascii processed)) app.buf)]))]
         [:none :unit]]
       [[:keymap keymap]
-        (set keystate (:some (window.create-keystate keymap)))]))
+          (set keystate (:some (window.create-keystate keymap)))]
+        [_ :unit]))
 
 
 (ann main Proc [] Unit)
 (def main proc [] seq
+  (window.init)
   [let! win window.create-window "Oros" 1080 720]
-  [let! renderer (create-renderer win)]
+
+  [let! hd-instance match (hedron.create-instance)
+    [[:ok instance] instance]
+    [[:error error] (panic "failed to create Hedron instance")]]
+  [let! physical-devices (hedron.get-physical-devices hd-instance)]
+  (when (= physical-devices.len 0) (panic "no suitable GPU found"))
+  [let! device match
+    (hedron.create-logical-device (slice.elt 0 physical-devices) hd-instance)
+    [[:ok logical-device] logical-device]
+    [[:error error] (panic "failed to create logical device")]]
+  (slice.de-init physical-devices)
+  [let! swapchain match (hedron.create-swapchain device win)
+    [[:ok value] value]
+    [[:error error] (panic "failed to create swapchain")]]
 
   [let! arena (allocators.make-arena (use memory.current-allocator) 16_384)]
-  [let! app (create-app)]
-  [let! keystate (local :none)]
-  (bind [memory.temp-allocator (allocators.adapt-arena arena)] seq
-    
-    (loop [while (not (window.should-close win))]
-          [for fence-frame = 0 then (u64.mod (u64.+ fence-frame 1) 2)]
-    
-      (seq 
-        ;; Prepeare 
+  (bind [memory.temp-allocator (allocators.adapt-arena arena)]
+        [hedron.current-device device] seq
+    [let! renderer (create-renderer)]
+    [let! semaphore (hedron.create-semaphore 0)]
+    [let! app (create-app)]
+    [let! keystate (local :none)]
+    (labels (go-to mainloop 1)
+      [mainloop [timepoint] seq
+        (when (window.should-close win) (go-to exit))
         (allocators.reset-arena arena)
         (modify resize :none)
-        (thread.sleep-for (name Seconds 0.03))
 
-        ;; Process input 
-        [let! events window.poll-events win]
+        [let! events (window.poll-events win)]
         (process-events events keystate app)
-        (list.de-init events)
-    
-        ;; Render
-        (draw-text (get app.text) fence-frame (use resize) renderer))))
+        (slice.de-init events)
+        (match (use resize)
+          [[:some extent]
+            (hedron.resize-notify swapchain
+              (struct [.width extent._1] [.height extent._2]))]
+          [:none :unit])
 
-  (match (get keystate)
-    [[:some s] (window.destroy-keystate s)]
-    [[:none] :unit])
+        (draw-text (textbuffer-content app.buf) swapchain semaphore timepoint renderer)
+        (hedron.wait-semaphore semaphore timepoint)
+        (hedron.present swapchain)
+        (go-to mainloop (+ timepoint 1))]
+      [exit :unit])
 
-  (destroy-app app)
+    (match ^keystate
+      [[:some state] (window.destroy-keystate state)]
+      [:none :unit])
+    (destroy-app app)
+    (hedron.destroy-semaphore semaphore)
+    (delete renderer))
+
   (allocators.destroy-arena arena)
-  (delete renderer)
+  (hedron.destroy-swapchain swapchain)
+  (hedron.destroy-logical-device device)
+  (hedron.destroy-instance hd-instance)
   (window.destroy-window win)
-  )
+  (window.de-init))
 

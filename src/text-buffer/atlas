@@ -1,0 +1,3 @@
+(def text-buffer library 
+  (file "text-buffer.rl")
+  (depends-on (list math)))

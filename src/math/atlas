@@ -1,4 +1,3 @@
-(library 
-  (name math)
-  (file "math")
-  (submodules))
+
+(def math library 
+  (file "math.rl"))

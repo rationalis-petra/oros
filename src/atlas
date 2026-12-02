@@ -1,7 +1,10 @@
-(executable
-  (name oros)
+(require "loaders")
+(require "math")
+(require "render")
+(require "text-buffer")
+(require "shaders")
 
-  (file "main")
-  (entry-point main)
-
-  (dependencies render loaders tbuf))
+(def obelisk executable
+  (file "main.rl")
+  (entry-point "main")
+  (depends-on (append (list render text-buffer) shaders)))

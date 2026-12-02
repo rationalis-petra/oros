@@ -1,4 +1,3 @@
-(library 
-  (name loaders)
-  (file :none)
-  (submodules "qoi"))
+(def loaders library 
+  (file "loaders.rl")
+  (submodules "qoi.rl"))

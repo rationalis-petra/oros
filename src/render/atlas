@@ -1,5 +1,3 @@
-(library 
-  (name render)
-  (file "render")
-  (submodules)
-  (dependencies loaders))
+(def render library 
+  (file "render.rl")
+  (depends-on (list loaders)))

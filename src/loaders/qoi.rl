@@ -2,9 +2,10 @@
 
   (import
     (prelude :all)
+    core.debug
 
     (meta.gen :all)
-    (platform.(memory filesystem terminal))
+    (platform.(memory filesystem))
 
     (num :all)
     (data :all)
@@ -54,29 +55,29 @@
   [:file-error filesystem.FileError])
 
 (def QoiHeader Struct packed
-  [.magic (Array 4 U8)]
+  [.magic (Tile 4 U8)]
   [.width  U32]
   [.height U32]
   [.channels     U8]
   [.colour-space U8])
 
-(def eq-arr4 instance [A] {(eq (Eq A))} (Eq (Array [4] A))
+(def eq-arr4 instance [A] {(eq (Eq A))} (Eq (Tile [4] A))
   [.= proc [l r]
-    (->    (eq.= (aelt 0 l) (aelt 0 r))
-      (and (eq.= (aelt 1 l) (aelt 1 r)))
-      (and (eq.= (aelt 2 l) (aelt 2 r)))
-      (and (eq.= (aelt 3 l) (aelt 3 r))))]
+    (->    (eq.= (telt 0 l) (telt 0 r))
+      (and (eq.= (telt 1 l) (telt 1 r)))
+      (and (eq.= (telt 2 l) (telt 2 r)))
+      (and (eq.= (telt 3 l) (telt 3 r))))]
   [.!= proc [l r]
-    (->    (eq.!= (aelt 0 l) (aelt 0 r))
-      (or  (eq.!= (aelt 1 l) (aelt 1 r)))
-      (or  (eq.!= (aelt 2 l) (aelt 2 r)))
-      (or  (eq.!= (aelt 3 l) (aelt 3 r))))])
+    (->    (eq.!= (telt 0 l) (telt 0 r))
+      (or  (eq.!= (telt 1 l) (telt 1 r)))
+      (or  (eq.!= (telt 2 l) (telt 2 r)))
+      (or  (eq.!= (telt 3 l) (telt 3 r))))])
 
 (ann rgb Proc [U8 U8 U8] Pixel)
 (def rgb proc [r b g] (struct Pixel [.r r] [.g g] [.b b] [.a 255]))
 
 (def mk-initial-list proc [] seq
-  [let! pixels (list.mk-list {Pixel} 64 64)]
+  [let! pixels (list.init {Pixel} 64 64)]
   (loop [for i from 0 below 64]
     (list.eset i (struct Pixel [.r 0] [.g 0] [.b 0] [.a 0]) pixels))
   pixels)
@@ -84,14 +85,13 @@
 (ann load-image Proc [String ImageFormat] (Result Image LoaderError))
 (def load-image proc [path format] match (filesystem.open-file path :read)
   [[:ok file] seq
-
     ;; QOI has a 14-byte header, so try load 14 bytes from the file as a new chunk
     [let! header-bytes (filesystem.read-chunk file (:some 14))]
     ;; TODO: report 'nicely'
     (when (!= header-bytes.len 14) (panic "Unable to load qoi header!"))
-    [let! qoi-header (load {QoiHeader} header-bytes.data)]
+    [let! qoi-header (address.load {QoiHeader} header-bytes.data.addr)]
     (list.de-init header-bytes)
-    (when (not (= qoi-header.magic (array [#q #o #i #f])))
+    (when (!= qoi-header.magic (tile [#q #o #i #f]))
       (panic "QOI header lacks magic bytes 'qoif'"))
 
     [let! raw-pixel-data (filesystem.read-chunk file :none)]
@@ -101,7 +101,7 @@
 
     [let! num-pixels (widen U64 (* width height))]
 
-    [let! pixels (list.mk-list {Pixel} num-pixels num-pixels)]
+    [let! pixels (list.init {Pixel} num-pixels num-pixels)]
 
     ;; See https://qoiformat.org/qoi-specification.pdf
     ;;  for details of the qoi format.
@@ -169,9 +169,9 @@
             [let! vg (- (u8.and tag #b_111111) 32)]
 
             [let! new-pixel struct
-                [.r (+ old-pixel.r (u8.+ (u8.- vg 8) (u8.and (u8.shr 4 b2) #b_1111)))]
+                [.r (+ old-pixel.r (+ (- vg 8) (u8.and (u8.shr 4 b2) #b_1111)))]
                 [.g (+ old-pixel.g vg)]
-                [.b (+ old-pixel.b (u8.+ (u8.- vg 8) (u8.and b2 #b_1111)))]
+                [.b (+ old-pixel.b (+ (- vg 8) (u8.and b2 #b_1111)))]
                 [.a old-pixel.a]]
             (list.eset i new-pixel pixels)
             (set prev-pixel new-pixel)
@@ -186,7 +186,7 @@
         [let! pxl (get prev-pixel)]
 
         ;; index_position = (r * 3 + g * 5 + b * 7 + a * 11) % 64
-        [let! index-pos (u8.mod (u8.+ (u8.* 3 pxl.r) (u8.+ (u8.* 5 pxl.g) (u8.+ (u8.* 7 pxl.b) (u8.* 11 pxl.a)))) 64)]
+        [let! index-pos (u8.mod (+ (* 3 pxl.r) (+ (* 5 pxl.g) (+ (* 7 pxl.b) (* 11 pxl.a)))) 64)]
         (list.eset (u64.mod (widen U64 index-pos) 64) pxl running)))
 
     (delete runleft)

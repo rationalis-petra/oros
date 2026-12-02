@@ -1,4 +1,8 @@
-(lang atlas 0.0.1)
+(lang atlas 0.0.2)
 
-(package (name oros)
-  (dependencies base))
+(package (name obelisk)
+  (default :run obelisk)
+  (default :build obelisk)
+  (build-file "src")
+  (depends-on base))
+

@@ -1,0 +1,26 @@
+(def resource-dir target
+  (provides
+    "~(project-root)/resources"
+    "~(project-root)/resources/shaders"
+    "~(project-root)/resources/shaders/text")
+  (run do
+    (set-current-directory project-root)
+    [let! resources-exist (record-exists "resources")]
+    (if resources-exist (pure :unit) (create-directory "resources"))
+    [let! shaders-exist (record-exists "resources/shaders")]
+    (if shaders-exist (pure :unit) (create-directory "resources/shaders"))
+    [let! text-shaders-exist (record-exists "resources/shaders/text")]
+    (if text-shaders-exist (pure :unit) (create-directory "resources/shaders/text"))))
+
+(def shader fn [filename] target
+  (provides "~(project-root)/resources/shaders/~(filename).spv")
+  (depends-on (list (file filename) resource-dir))
+  (run
+    (shell "glslc" "--target-env=vulkan1.4"
+      "-o" "~(project-root)/resources/shaders/~(filename).spv"
+      filename)))
+
+(def shaders
+  (list
+    (shader "text/text.frag")
+    (shader "text/text.vert")))

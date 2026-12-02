@@ -1,2 +1,3 @@
-build/*
 *.~undo-tree~
+.vscode/*
+resources/shaders/text/*.spv
